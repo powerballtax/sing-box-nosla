@@ -3,8 +3,8 @@
 # Nosla sing-box 一键安装脚本
 #
 # 一条命令装好两个节点 + 订阅 + 二维码页：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/midcodehub/sing-box-nosla/main/sb.sh)
-#   bash <(wget -qO- https://raw.githubusercontent.com/midcodehub/sing-box-nosla/main/sb.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb.sh)
+#   bash <(wget -qO- https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb.sh)
 #
 # 安装内容：
 #   节点一 Nosla-Reality : VLESS + Reality + Vision, TCP 443

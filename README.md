@@ -3,13 +3,13 @@
 一键在 Debian / Ubuntu 服务器上搭建两个代理节点 + 订阅 + 二维码页。
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/midcodehub/sing-box-nosla/main/sb.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb.sh)
 ```
 
 或用 wget：
 
 ```bash
-bash <(wget -qO- https://raw.githubusercontent.com/midcodehub/sing-box-nosla/main/sb.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb.sh)
 ```
 
 ## 装好之后得到什么
@@ -41,7 +41,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/midcodehub/sing-box-nosla/mai
 例如固定订阅端口并指定伪装域名：
 
 ```bash
-SB_SUB_PORT=8080 SB_REALITY_DOMAIN=www.microsoft.com bash <(curl -fsSL https://raw.githubusercontent.com/midcodehub/sing-box-nosla/main/sb.sh)
+SB_SUB_PORT=8080 SB_REALITY_DOMAIN=www.microsoft.com bash <(curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb.sh)
 ```
 
 ## 导入方法
