@@ -65,7 +65,11 @@ SB_HOP_RANGE="${SB_HOP_RANGE:-20000-50000}"
 SB_HY2_SNI="${SB_HY2_SNI:-www.bing.com}"
 SB_SUB_PORT="${SB_SUB_PORT:-}"
 SB_SUB_PATH="${SB_SUB_PATH:-}"
-REALITY_CANDIDATES="www.apple.com www.amazon.com www.microsoft.com www.yahoo.com www.cloudflare.com www.google.com www.bing.com"
+# Reality 伪装域名候选（测速挑最快）。注意：www.google.com 已剔除——
+# 从中国大陆过去 GFW 对 Google 的 TLS 握手干扰大，Reality 握手会被掐，
+# 2026-12-05 新 VPS 实测：SNI=www.google.com 时 Reality 在 v2rayN 恒为 -1，
+# 改 www.microsoft.com 后恢复。以后不要再把 google.com 加回来。
+REALITY_CANDIDATES="www.apple.com www.amazon.com www.microsoft.com www.yahoo.com www.cloudflare.com www.bing.com"
 
 log()  { echo "[+] $*"; }
 warn() { echo "[!] $*" >&2; }
