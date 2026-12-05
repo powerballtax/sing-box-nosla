@@ -160,7 +160,7 @@ SHORTID="$(openssl rand -hex 6)"
 # ---------------- 选 Reality 伪装域名 ---------------------------------------
 pick_reality_domain() {
     local best="" best_ms=999999 d t total ok avg
-    log "实测 Reality 伪装域名（TLS 1.3 握手耗时，各测 3 次）..."
+    log "实测 Reality 伪装域名（TLS 1.3 握手耗时，各测 3 次）..." >&2
     for d in $REALITY_CANDIDATES; do
         total=0; ok=0
         for _ in 1 2 3; do
@@ -172,12 +172,12 @@ pick_reality_domain() {
         done
         if [ "$ok" -gt 0 ]; then
             avg="$(awk -v t="$total" -v n="$ok" 'BEGIN{printf "%.1f", t/n*1000}')"
-            log "  $d: ${avg}ms ($ok/3)"
+            log "  $d: ${avg}ms ($ok/3)" >&2
             if awk -v a="$avg" -v b="$best_ms" 'BEGIN{exit !(a<b)}'; then
                 best="$d"; best_ms="$avg"
             fi
         else
-            log "  $d: 不可达或不支持 TLS 1.3，跳过"
+            log "  $d: 不可达或不支持 TLS 1.3，跳过" >&2
         fi
     done
     echo "$best"
