@@ -14,6 +14,7 @@
 #   订阅：nginx 随机端口 + 随机路径，提供通用订阅、Clash/mihomo 订阅、
 #         带二维码的网页（扫码导入）、明文分享链接
 #   防火墙：nftables 白名单（仅放行 SSH/443/订阅端口 + Hy2 跳端口），其余全拦
+#   管理：装好后用 nosla 命令查看/管理（nosla info / status / upgrade / restart / logs）
 #   其他：开启 BBR、同步时间、sing-box / nginx / nftables 开机自启
 #
 # 默认值（全部可用环境变量覆盖，例如 SB_SUB_PORT=8080 bash <(...)）：
@@ -431,6 +432,16 @@ if [ -z "${SB_TEST:-}" ]; then
     systemctl restart nginx
     nft list ruleset | grep -q "$HOP_START-$HOP_END" || die "nftables 跳跃规则未生效"
     nft list ruleset | grep -q "table inet filter" || die "nftables 白名单未生效"
+fi
+
+# ---------------- 安装 nosla 管理命令 ----------------------------------------
+log "安装 nosla 管理命令..."
+if curl -fsSL --max-time 30 -o "$BIN_DIR/nosla" \
+    https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/nosla.sh 2>/dev/null; then
+    chmod +x "$BIN_DIR/nosla"
+    log "nosla 管理命令已安装（nosla info / nosla status / nosla upgrade）"
+else
+    warn "nosla 管理命令安装失败，可手动安装：curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/nosla.sh -o /usr/local/bin/nosla && chmod +x /usr/local/bin/nosla"
 fi
 
 # ---------------- 验证 -------------------------------------------------------
