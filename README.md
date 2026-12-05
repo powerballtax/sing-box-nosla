@@ -25,24 +25,37 @@ bash <(wget -qO- https://raw.githubusercontent.com/powerballtax/sing-box-nosla/m
 
 安装结束会打印订阅链接、二维码网页地址和两个节点的分享链接，详细信息另存到服务器 `/root/nosla-info.txt`。
 
-## 装好之后怎么管理（nosla 命令）
+## 装好之后怎么管理（sb 命令）
 
-关掉终端、开新会话后，不用翻安装日志，直接用 `nosla` 命令：
+关掉终端、开新会话后，不用翻安装日志，直接跑 `sb`，会弹出选项菜单，选数字就行：
 
-```bash
-nosla info      # 显示订阅链接、节点分享链接、二维码页（即 /root/nosla-info.txt）
-nosla status    # sing-box / nginx / nftables 运行状态与监听端口
-nosla upgrade   # 升级 sing-box 到最新版，不改任何凭证与配置
-nosla restart   # 重启 sing-box 与 nginx
-nosla logs      # 查看 sing-box 日志（默认最近 50 行，nosla logs 100 看 100 行）
-nosla version   # 显示 sing-box 版本
+```
+sb - sing-box 节点管理
+  1) 查看订阅与节点 (info)
+  2) 查看运行状态 (status)
+  3) 升级 sing-box (upgrade)
+  4) 重启服务 (restart)
+  5) 查看日志 (logs)
+  6) 显示版本 (version)
+  0) 退出
 ```
 
-新机器跑 sb.sh 会自动装好 `nosla`。已经装好节点的老机器，手动装一次就行：
+也可以直接带命令用：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/nosla.sh \
-    -o /usr/local/bin/nosla && chmod +x /usr/local/bin/nosla
+sb info      # 显示订阅链接、节点分享链接、二维码页（即 /root/nosla-info.txt）
+sb status    # sing-box / nginx / nftables 运行状态与监听端口
+sb upgrade   # 升级 sing-box 到最新版，不改任何凭证与配置
+sb restart   # 重启 sing-box 与 nginx
+sb logs      # 查看 sing-box 日志（默认最近 50 行，sb logs 100 看 100 行）
+sb version   # 显示 sing-box 版本
+```
+
+新机器跑 sb.sh 会自动装好 `sb`。已经装好节点的老机器，手动装一次就行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb \
+    -o /usr/local/bin/sb && chmod +x /usr/local/bin/sb
 ```
 
 改节点配置（换伪装域名、换密码、换订阅端口等）目前没有单独命令，重新跑一遍 sb.sh 会重新生成全部凭证（旧节点失效），改完记得在客户端里更新订阅。
