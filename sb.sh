@@ -13,6 +13,7 @@
 #                          端口跳跃 20000-50000（nftables 重定向，重启保留）
 #   订阅：nginx 随机端口 + 随机路径，提供通用订阅、Clash/mihomo 订阅、
 #         带二维码的网页（扫码导入）、明文分享链接
+#   防火墙：nftables 白名单（仅放行 SSH/443/订阅端口 + Hy2 跳端口），其余全拦
 #   其他：开启 BBR、同步时间、sing-box / nginx / nftables 开机自启
 #
 # 默认值（全部可用环境变量覆盖，例如 SB_SUB_PORT=8080 bash <(...)）：
@@ -204,12 +205,14 @@ chmod 600 "$CERTS/hy2.key"
 log "写 sing-box 配置..."
 mkdir -p "$ETC"
 if [ -f "$ETC/config.json" ]; then
-    cp "$ETC/config.json" "$ETC/config.json.bak.$(date +%Y%m%d%H%M%S)"
+    bak="$ETC/config.json.bak.$(date +%Y%m%d%H%M%S)"
+    cp "$ETC/config.json" "$bak"
+    chmod 600 "$bak" 2>/dev/null || true
     log "旧配置已备份"
 fi
 cat > "$ETC/config.json" <<EOF
 {
-  "log": {"level": "info", "timestamp": true},
+  "log": {"level": "warn", "timestamp": true},
   "inbounds": [
     {
       "type": "vless",
@@ -248,6 +251,7 @@ cat > "$ETC/config.json" <<EOF
   "route": {"final": "direct"}
 }
 EOF
+chmod 600 "$ETC/config.json"
 "$BIN_DIR/sing-box" check -c "$ETC/config.json" || die "sing-box 配置校验失败"
 
 # ---------------- systemd 服务 ----------------------------------------------
@@ -272,11 +276,31 @@ EOF
 # ---------------- 端口跳跃（nftables，重启保留） ----------------------------
 HOP_START="${SB_HOP_RANGE%-*}"
 HOP_END="${SB_HOP_RANGE#*-}"
-log "写 nftables 端口跳跃规则（UDP $SB_HOP_RANGE -> 443）..."
+log "写 nftables 白名单 + 端口跳跃规则（UDP $SB_HOP_RANGE -> 443）..."
 mkdir -p "$(dirname "$NFT_CONF")"
 cat > "$NFT_CONF" <<EOF
 #!/usr/sbin/nft -f
 flush ruleset
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif "lo" accept
+        ct state established,related accept
+        ip protocol icmp accept
+        ip6 nexthdr icmpv6 accept
+        tcp dport 22 accept
+        tcp dport 443 accept
+        udp dport 443 accept
+        udp dport $HOP_START-$HOP_END accept
+        tcp dport $SB_SUB_PORT accept
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
 table ip nat {
     chain prerouting {
         type nat hook prerouting priority dstnat; policy accept;
@@ -285,16 +309,14 @@ table ip nat {
 }
 EOF
 
-# ---------------- 防火墙放行 -------------------------------------------------
+# ---------------- ufw 冲突提醒 ------------------------------------------------
+# 脚本已通过 nftables 白名单放行所需端口；若 ufw 也处于启用状态，两套防火墙
+# 可能冲突，建议禁用 ufw（sudo ufw disable），只留 nftables 白名单。
 if [ -z "${SB_TEST:-}" ]; then
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-        log "ufw 已启用，放行端口..."
-        ufw allow 443/tcp >/dev/null
-        ufw allow 443/udp >/dev/null
-        ufw allow "$HOP_START:$HOP_END/udp" >/dev/null
-        ufw allow "$SB_SUB_PORT/tcp" >/dev/null
+        warn "ufw 已启用：脚本已用 nftables 白名单放行端口，不再重复添加 ufw 规则；建议禁用 ufw 以避免两套防火墙冲突（sudo ufw disable）"
     else
-        log "ufw 未启用，跳过放行（本机无防火墙阻挡）"
+        log "ufw 未启用，由 nftables 白名单负责放行"
     fi
 fi
 
@@ -408,6 +430,7 @@ if [ -z "${SB_TEST:-}" ]; then
     systemctl enable --now nftables
     systemctl restart nginx
     nft list ruleset | grep -q "$HOP_START-$HOP_END" || die "nftables 跳跃规则未生效"
+    nft list ruleset | grep -q "table inet filter" || die "nftables 白名单未生效"
 fi
 
 # ---------------- 验证 -------------------------------------------------------
