@@ -432,7 +432,10 @@ if [ -z "${SB_TEST:-}" ]; then
     systemctl daemon-reload
     systemctl enable --now sing-box
     systemctl enable --now nginx
-    systemctl enable --now nftables
+    # 注意：nftables 很可能已在运行，`enable --now` 对已运行的 oneshot 服务是空操作，
+    # 不会重载新写的配置文件，必须 restart 才能让新规则生效。
+    systemctl enable nftables
+    systemctl restart nftables
     systemctl restart nginx
     nft list ruleset | grep -q "$HOP_START-$HOP_END" || die "nftables 跳跃规则未生效"
     nft list ruleset | grep -q "table inet filter" || die "nftables 白名单未生效"
