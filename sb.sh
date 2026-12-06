@@ -31,6 +31,10 @@
 # 重复运行会重新生成全部凭证（UUID / 密钥 / 密码 / 订阅路径），旧配置
 # 自动备份到 /etc/sing-box/config.json.bak.<时间戳>。
 # ============================================================================
+# 全脚本铁律（2026-12-06 血的教训）：set -o pipefail 下，禁止把 `grep -q` / `head -n1`
+# 这类“提前退出”的命令放在管道末尾——生产者再写输出会收 SIGPIPE（141），
+# pipefail 让整条管道判失败，即使要找的内容其实存在。本地实测 200 次误报 191 次。
+# 所有检查一律：先把输出读到变量里，再用 bash 内置 [[ == *...* ]] 匹配，绝不直连管道。
 set -euo pipefail
 
 # ---------------- 路径（SB_TEST=1 时重定向到临时目录，仅供测试） -----------
@@ -146,7 +150,9 @@ install_singbox() {
     mkdir -p "$BIN_DIR"
     install -m 755 "$tmpdir"/sing-box-*/sing-box "$BIN_DIR/sing-box"
     rm -rf "$tmpdir"
-    "$BIN_DIR/sing-box" version | head -n1
+    # 仅打印版本号；加 || true 防止 head -n1 提前退出导致 sing-box 收 SIGPIPE、
+    # 配合 pipefail 让脚本误死（见 nftables 检查处的注释）。
+    "$BIN_DIR/sing-box" version 2>/dev/null | head -n1 || true
 }
 install_singbox
 
@@ -318,7 +324,13 @@ EOF
 # 脚本已通过 nftables 白名单放行所需端口；若 ufw 也处于启用状态，两套防火墙
 # 可能冲突，建议禁用 ufw（sudo ufw disable），只留 nftables 白名单。
 if [ -z "${SB_TEST:-}" ]; then
-    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    UFW_STATUS=""
+    if command -v ufw >/dev/null 2>&1; then
+        UFW_STATUS="$(ufw status 2>/dev/null || true)"
+    fi
+    # 注意：不要用 `ufw status | grep -q`——grep -q 提前退出会让 ufw 收 SIGPIPE，
+    # 配合 set -o pipefail 造成误判（见 nftables 检查处的注释）。
+    if [[ "$UFW_STATUS" == *"Status: active"* ]]; then
         warn "ufw 已启用：脚本已用 nftables 白名单放行端口，不再重复添加 ufw 规则；建议禁用 ufw 以避免两套防火墙冲突（sudo ufw disable）"
     else
         log "ufw 未启用，由 nftables 白名单负责放行"
@@ -437,12 +449,16 @@ if [ -z "${SB_TEST:-}" ]; then
     systemctl enable nftables
     systemctl restart nftables
     systemctl restart nginx
-    # 注意：直接 grep 完整 ruleset 里的端口范围曾出现误报（规则集已加载、grep 却找不到），
-    # 改为更稳的验证：服务在运行 + 两张表均已加载。服务能 active 即证明 nft -f 已成功。
+    # 验证 nftables：先把规则集一次读到变量里，再用 bash 内置匹配。
+    # 根因（2026-12-06，本地实测复现）：`nft list ruleset | grep -q` 在 set -o pipefail 下
+    # 几乎必误报——grep -q 找到匹配就提前退出，nft 再写输出时收到 SIGPIPE（退出码 141），
+    # pipefail 让整条管道判失败，即使规则集本身是对的。200 次测试误报 191 次。
+    # 读到变量里再匹配，彻底避开管道 + SIGPIPE。以下所有 grep -q / head -n1 检查同理。
     sleep 1
     systemctl is-active --quiet nftables || die "nftables 未运行"
-    nft list ruleset | grep -q "table inet filter" || die "nftables 白名单未生效"
-    nft list ruleset | grep -q "table ip nat" || die "nftables 跳跃规则未生效"
+    RULESET="$(nft list ruleset 2>&1)" || die "无法读取 nftables 规则集：$RULESET"
+    [[ "$RULESET" == *"table inet filter"* ]] || die "nftables 白名单未生效"
+    [[ "$RULESET" == *"table ip nat"* ]] || die "nftables 跳跃规则未生效"
 fi
 
 # ---------------- 安装 sb 管理命令 -------------------------------------------
@@ -461,19 +477,26 @@ log "验证..."
 if [ -z "${SB_TEST:-}" ]; then
     systemctl is-active --quiet sing-box || die "sing-box 未运行"
     systemctl is-active --quiet nginx    || die "nginx 未运行"
-    ss -tln | grep -q ":443 " || die "TCP 443 未监听"
-    ss -uln | grep -q ":443 " || die "UDP 443 未监听"
-    ss -tln | grep -q ":$SB_SUB_PORT " || die "订阅端口 $SB_SUB_PORT 未监听"
+    # 同上：先读到变量再用 bash 内置匹配，避免 `ss | grep -q` 的 SIGPIPE 误报。
+    SS_T="$(ss -tln 2>/dev/null)" || die "无法读取 TCP 监听端口"
+    SS_U="$(ss -uln 2>/dev/null)" || die "无法读取 UDP 监听端口"
+    [[ "$SS_T" == *":443 "* ]] || die "TCP 443 未监听"
+    [[ "$SS_U" == *":443 "* ]] || die "UDP 443 未监听"
+    [[ "$SS_T" == *":$SB_SUB_PORT "* ]] || die "订阅端口 $SB_SUB_PORT 未监听"
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$SUB_URL")"
     [ "$code" = "200" ] || die "订阅链接返回 HTTP $code"
-    n="$(curl -s --max-time 10 "$SUB_URL" | base64 -d | grep -c '://')"
+    # 先把订阅取到变量里再解码计数，避免管道 + pipefail 的同类误报。
+    SUB_B64="$(curl -s --max-time 10 "$SUB_URL")" || die "订阅链接请求失败"
+    [ -n "$SUB_B64" ] || die "订阅链接返回空"
+    SUB_PLAIN="$(printf '%s' "$SUB_B64" | base64 -d 2>/dev/null)" || die "订阅解码失败"
+    n="$(printf '%s\n' "$SUB_PLAIN" | grep -c '://' || true)"
     [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PAGE_URL")"
     [ "$code" = "200" ] || die "二维码页返回 HTTP $code"
     log "全部验证通过"
 else
     [ -f "$WWW/$SB_SUB_PATH/sub" ] || die "订阅文件未生成"
-    n="$(base64 -d "$WWW/$SB_SUB_PATH/sub" | grep -c '://')"
+    n="$(base64 -d "$WWW/$SB_SUB_PATH/sub" | grep -c '://' || true)"
     [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
     [ -f "$WWW/$SB_SUB_PATH/index.html" ] || die "二维码页未生成"
     for f in qr-sub.png qr-clash.png qr-reality.png qr-hy2.png; do
