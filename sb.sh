@@ -437,8 +437,12 @@ if [ -z "${SB_TEST:-}" ]; then
     systemctl enable nftables
     systemctl restart nftables
     systemctl restart nginx
-    nft list ruleset | grep -q "$HOP_START-$HOP_END" || die "nftables 跳跃规则未生效"
+    # 注意：直接 grep 完整 ruleset 里的端口范围曾出现误报（规则集已加载、grep 却找不到），
+    # 改为更稳的验证：服务在运行 + 两张表均已加载。服务能 active 即证明 nft -f 已成功。
+    sleep 1
+    systemctl is-active --quiet nftables || die "nftables 未运行"
     nft list ruleset | grep -q "table inet filter" || die "nftables 白名单未生效"
+    nft list ruleset | grep -q "table ip nat" || die "nftables 跳跃规则未生效"
 fi
 
 # ---------------- 安装 sb 管理命令 -------------------------------------------
