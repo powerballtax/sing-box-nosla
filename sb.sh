@@ -471,41 +471,12 @@ else
     warn "sb 管理命令安装失败，可手动安装：curl -fsSL https://raw.githubusercontent.com/powerballtax/sing-box-nosla/main/sb -o /usr/local/bin/sb && chmod +x /usr/local/bin/sb"
 fi
 
-# ---------------- 验证 -------------------------------------------------------
-log "验证..."
-"$BIN_DIR/sing-box" check -c "$ETC/config.json"
-if [ -z "${SB_TEST:-}" ]; then
-    systemctl is-active --quiet sing-box || die "sing-box 未运行"
-    systemctl is-active --quiet nginx    || die "nginx 未运行"
-    # 同上：先读到变量再用 bash 内置匹配，避免 `ss | grep -q` 的 SIGPIPE 误报。
-    SS_T="$(ss -tln 2>/dev/null)" || die "无法读取 TCP 监听端口"
-    SS_U="$(ss -uln 2>/dev/null)" || die "无法读取 UDP 监听端口"
-    [[ "$SS_T" == *":443 "* ]] || die "TCP 443 未监听"
-    [[ "$SS_U" == *":443 "* ]] || die "UDP 443 未监听"
-    [[ "$SS_T" == *":$SB_SUB_PORT "* ]] || die "订阅端口 $SB_SUB_PORT 未监听"
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$SUB_URL")"
-    [ "$code" = "200" ] || die "订阅链接返回 HTTP $code"
-    # 先把订阅取到变量里再解码计数，避免管道 + pipefail 的同类误报。
-    SUB_B64="$(curl -s --max-time 10 "$SUB_URL")" || die "订阅链接请求失败"
-    [ -n "$SUB_B64" ] || die "订阅链接返回空"
-    SUB_PLAIN="$(printf '%s' "$SUB_B64" | base64 -d 2>/dev/null)" || die "订阅解码失败"
-    n="$(printf '%s\n' "$SUB_PLAIN" | grep -c '://' || true)"
-    [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PAGE_URL")"
-    [ "$code" = "200" ] || die "二维码页返回 HTTP $code"
-    log "全部验证通过"
-else
-    [ -f "$WWW/$SB_SUB_PATH/sub" ] || die "订阅文件未生成"
-    n="$(base64 -d "$WWW/$SB_SUB_PATH/sub" | grep -c '://' || true)"
-    [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
-    [ -f "$WWW/$SB_SUB_PATH/index.html" ] || die "二维码页未生成"
-    for f in qr-sub.png qr-clash.png qr-reality.png qr-hy2.png; do
-        [ -s "$WWW/$SB_SUB_PATH/$f" ] || die "二维码 $f 未生成"
-    done
-    log "测试模式验证通过（文件级）"
-fi
-
-# ---------------- 输出结果 ---------------------------------------------------
+# ---------------- 先写信息文件（验证之前） -----------------------------------
+# 2026-12-15 阿里云马尼拉实测：服务全起来了，但验证步 curl 公网订阅地址失败
+# （云安全组未放行随机订阅端口 / 公网 IP 回绕不通；且 curl 失败被 set -e 静默杀掉、
+# 连 die 提示都不打印），脚本死在写信息文件之前，
+# 结果 sb info 找不到文件、用户以为没装成功。凭证信息必须先落盘，
+# 验证失败也只是验证失败，不能把已生成的凭证一起带走。
 mkdir -p "$(dirname "$INFO_FILE")"
 cat > "$INFO_FILE" <<EOF
 $SB_NODE_PREFIX 节点信息（$(date '+%Y-%m-%d %H:%M:%S %Z')）
@@ -530,7 +501,47 @@ Hy2 密码：$SB_HY2_PASSWORD
 订阅路径：$SB_SUB_PATH
 端口跳跃：$SB_HOP_RANGE
 EOF
+chmod 600 "$INFO_FILE" 2>/dev/null || true
 
+# ---------------- 验证 -------------------------------------------------------
+# 验证只测本机：curl 127.0.0.1 验 nginx 与订阅文件本身，不 curl 公网地址——
+# 公网回绕受云安全组/NAT 影响，失败不代表安装失败（见上）。
+log "验证..."
+"$BIN_DIR/sing-box" check -c "$ETC/config.json"
+if [ -z "${SB_TEST:-}" ]; then
+    systemctl is-active --quiet sing-box || die "sing-box 未运行"
+    systemctl is-active --quiet nginx    || die "nginx 未运行"
+    # 同上：先读到变量再用 bash 内置匹配，避免 `ss | grep -q` 的 SIGPIPE 误报。
+    SS_T="$(ss -tln 2>/dev/null)" || die "无法读取 TCP 监听端口"
+    SS_U="$(ss -uln 2>/dev/null)" || die "无法读取 UDP 监听端口"
+    [[ "$SS_T" == *":443 "* ]] || die "TCP 443 未监听"
+    [[ "$SS_U" == *":443 "* ]] || die "UDP 443 未监听"
+    [[ "$SS_T" == *":$SB_SUB_PORT "* ]] || die "订阅端口 $SB_SUB_PORT 未监听"
+    LOCAL_SUB="http://127.0.0.1:$SB_SUB_PORT/$SB_SUB_PATH/sub"
+    LOCAL_PAGE="http://127.0.0.1:$SB_SUB_PORT/$SB_SUB_PATH/"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOCAL_SUB" || true)"
+    [ "$code" = "200" ] || die "本机订阅链接返回 HTTP $code（信息已保存到 $INFO_FILE）"
+    # 先把订阅取到变量里再解码计数，避免管道 + pipefail 的同类误报。
+    SUB_B64="$(curl -s --max-time 10 "$LOCAL_SUB")" || die "本机订阅链接请求失败（信息已保存到 $INFO_FILE）"
+    [ -n "$SUB_B64" ] || die "订阅链接返回空"
+    SUB_PLAIN="$(printf '%s' "$SUB_B64" | base64 -d 2>/dev/null)" || die "订阅解码失败"
+    n="$(printf '%s\n' "$SUB_PLAIN" | grep -c '://' || true)"
+    [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOCAL_PAGE" || true)"
+    [ "$code" = "200" ] || die "本机二维码页返回 HTTP $code（信息已保存到 $INFO_FILE）"
+    log "全部验证通过"
+else
+    [ -f "$WWW/$SB_SUB_PATH/sub" ] || die "订阅文件未生成"
+    n="$(base64 -d "$WWW/$SB_SUB_PATH/sub" | grep -c '://' || true)"
+    [ "$n" = "2" ] || die "订阅解码后节点数不是 2（实际 $n）"
+    [ -f "$WWW/$SB_SUB_PATH/index.html" ] || die "二维码页未生成"
+    for f in qr-sub.png qr-clash.png qr-reality.png qr-hy2.png; do
+        [ -s "$WWW/$SB_SUB_PATH/$f" ] || die "二维码 $f 未生成"
+    done
+    log "测试模式验证通过（文件级）"
+fi
+
+# ---------------- 输出结果（信息文件已在验证前写好） -------------------------
 cat <<EOF
 
 ================ 安装完成 ================
@@ -546,4 +557,5 @@ $HY2_LINK
 ============================================
 详细信息已保存到 $INFO_FILE
 请在自己的网络实测一次：出口 IP 应为 $SERVER_IP，Google / YouTube 正常打开。
+若云厂商有安全组（如阿里云），还需在安全组放行：TCP 443、UDP 443、UDP $SB_HOP_RANGE、TCP $SB_SUB_PORT，否则外部连不上节点/订阅页。
 EOF
